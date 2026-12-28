@@ -50,15 +50,15 @@ O SSH real da VPS está disponível apenas pelo Tailscale; a porta pública `222
 e não pode ser usada por runners hospedados no GitHub. Por isso, somente o job de produção usa um
 self-hosted runner dedicado, rotulado `cpanel-reseller-production`.
 
-O serviço roda como `semeion-tech`, dono do diretório
-`/home/semeion-tech/cpanel-reseller-mcp` e membro do grupo `docker`. O pipeline não usa `sudo`.
-Outros usuários administrativos não recebem jobs deste repositório.
+O serviço roda com a conta `runner-cpanel`, sem acesso ao Docker. O sudo dela libera um único comando,
+`semeion-deploy cpanel-reseller-mcp <commit>`, que confere se o commit está na `main` e se a imagem foi
+construída por este workflow antes de trocar a versão.
 
 O runner recebe apenas jobs que exigem simultaneamente os labels:
 
 - `self-hosted`;
 - `Linux`;
-- `ARM64`;
+- `X64`;
 - `cpanel-reseller-production`.
 
 Jobs de pull request, testes, scanners e builds continuam exclusivamente em runners hospedados no
@@ -66,32 +66,24 @@ GitHub. Código de PR não é executado no host de produção.
 
 ## Produção e dados persistentes
 
-O checkout efêmero do runner fornece `compose.yaml` e `deploy/remote_deploy.sh`; o script altera
-somente o Compose do diretório de produção. Permanecem intocados:
+O Compose de produção e o comando de deploy ficam no repositório de infraestrutura da Semeion. Mudar o
+`compose.yaml` deste repositório não altera a produção. Permanecem intocados:
 
 - `.env` com modo `600`;
 - volume `reseller_mcp_data` e sua auditoria SQLite;
 - catálogo montado em `data/`;
 - tokens em `secrets/`.
 
-Antes de trocar o container, o script cria um backup SQLite consistente em
-`/app/data/pre-deploy.db`, salva o Compose anterior e marca a imagem corrente como `:rollback`.
+Antes de trocar o container, o comando cria um backup SQLite consistente em `/app/data/pre-deploy.db` e
+guarda a versão anterior.
 
 ## Rollback
 
-Falha de pull, inicialização, health check Docker ou `https://mcp-reseller.semeiontech.com/healthz`
-restaura automaticamente o Compose e a imagem anteriores.
+Falha de inicialização ou de health check restaura automaticamente a imagem anterior. Os logs da
+aplicação ficam só no servidor, porque o log deste workflow é público.
 
-Para rollback manual:
-
-```bash
-ssh semeion
-cd /home/semeion-tech/cpanel-reseller-mcp
-export RESELLER_MCP_IMAGE="$(cat .deploy/previous-image)"
-docker compose up -d --no-build --force-recreate reseller-mcp
-docker compose ps
-curl -fsS https://mcp-reseller.semeiontech.com/healthz
-```
+O comando recusa commits anteriores ao que está em produção. Para voltar uma versão, faça `git revert`
+na `main`. A volta manual de emergência é feita pelo root, conforme o repositório de infraestrutura.
 
 O backup SQLite não é restaurado automaticamente: as migrações do serviço são aditivas e restaurar
 o banco poderia apagar auditoria produzida depois do deploy. Use `pre-deploy.db` apenas após análise

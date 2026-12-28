@@ -42,13 +42,6 @@ jobs:
           tar --extract --gzip --file /tmp/actionlint.tar.gz --directory /tmp actionlint
           /tmp/actionlint .github/workflows/ci-cd.yml
 
-      - name: Validate deployment shell
-        run: |
-          bash -n deploy/remote_deploy.sh
-          docker run --rm --volume "$PWD:/mnt:ro" \
-            koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d \
-            /mnt/deploy/remote_deploy.sh
-
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -198,44 +191,24 @@ jobs:
       group: cpanel-reseller-mcp-production
       cancel-in-progress: false
     permissions:
+      attestations: read
       contents: read
       packages: read
     env:
       DEPLOY_PATH: /opt/cpanel-reseller-mcp
-      # Loopback, e nao o dominio publico: este healthcheck existe para
-      # provar que a instancia que ACABOU de receber o deploy subiu. Pelo
-      # dominio, durante a janela de sobreposicao entre os dois servidores,
-      # ele mede o outro host e fica verde mesmo se este deploy falhar.
-      # A cadeia nginx/TLS nao muda com o deploy do container e pertence ao
-      # smoke test de infraestrutura, nao a este pipeline.
+      # Loopback, e não o domínio público: a checagem precisa medir a instância
+      # que acabou de receber o deploy. Quem a executa é o semeion-deploy.
       HEALTHCHECK_URL: http://127.0.0.1:8787/healthz
     steps:
-      - name: Check out deployment files
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Validate production target
-        run: |
-          test "$(id -un)" = semeion-svc
-          test -d "$DEPLOY_PATH"
-          test -f "$DEPLOY_PATH/.env"
-          test "$(stat -c %a "$DEPLOY_PATH/.env")" = 600
-          docker compose version
-
-      - name: Log in to GHCR
+      # O runner não acessa o Docker. O servidor confere o commit, busca as
+      # imagens, troca a versão e volta sozinho em caso de falha.
+      # Comando e Compose de produção: Semeion-Tech/semeion-sdia, infra/deploy.
+      - name: Deploy pelo comando restrito do servidor
         env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-
-      - name: Deploy and verify with automatic rollback
+          DEPLOY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image="$IMAGE_NAME:sha-$GITHUB_SHA"
-          bash deploy/remote_deploy.sh \
-            "$image" "$GITHUB_SHA" "$GITHUB_RUN_ID" \
-            "$GITHUB_WORKSPACE/compose.yaml" "$HEALTHCHECK_URL"
-
-      - name: Clean transient registry credentials
-        if: always()
-        run: docker logout ghcr.io >/dev/null 2>&1 || true
+          printf '%s\n' "$DEPLOY_TOKEN" |
+            sudo -n /usr/local/sbin/semeion-deploy cpanel-reseller-mcp "$GITHUB_SHA"
 
       - name: Publish deployment summary
         run: |
