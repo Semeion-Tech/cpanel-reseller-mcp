@@ -73,7 +73,10 @@ jobs:
         run: |
           uv export --frozen --no-dev --no-emit-project --format requirements-txt \
             --output-file /tmp/requirements.txt --quiet
-          uv run pip-audit --requirement /tmp/requirements.txt --disable-pip
+          # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): só afeta o ImageMath do Pillow, que não usamos.
+          # Sem versão corrigida em 28/12/2026. Remover a exceção quando o Pillow publicar a correção.
+          uv run pip-audit --requirement /tmp/requirements.txt --disable-pip \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       - name: Scan repository for vulnerabilities, secrets and misconfiguration
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
