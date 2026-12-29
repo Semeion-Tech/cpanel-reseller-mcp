@@ -27,6 +27,9 @@ _CAA_TAGS = ("issue", "issuewild", "iodef")
 _HOST_LABEL = re.compile(r"^(\*|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)$")
 # A TXT string holds at most 255 octets; longer values are stored as several strings.
 _TXT_CHUNK = 255
+# How dns_record_remove treats identical copies of the same record. "error" keeps the original
+# contract: only a single match is removable.
+REMOVE_DUPLICATE_MODES = ("error", "remove_all", "keep_one")
 
 
 class DNSWorkflows:
@@ -366,31 +369,65 @@ class DNSWorkflows:
         wanted = self._normalize_data(
             record_type, self._parse_value(record_type, str(arguments["value"]))
         )
+        duplicates = str(arguments.get("duplicates") or "error")
+        if duplicates not in REMOVE_DUPLICATE_MODES:
+            raise self._invalid("duplicates must be error, remove_all or keep_one")
         current = await self._read_zone(account, zone)
-        matches = [
+        matches = self._identical_records(zone, current, name, record_type, wanted)
+        if not matches or any(match.get("line_index") is None for match in matches):
+            raise CPanelError(
+                "the DNS record is not uniquely removable",
+                code="DNS_RECORD_NOT_UNIQUE",
+                category="validation",
+                details={"matches": len(matches)},
+            )
+        if len(matches) > 1 and duplicates == "error":
+            raise CPanelError(
+                "the DNS record is not uniquely removable",
+                code="DNS_RECORD_NOT_UNIQUE",
+                category="validation",
+                details={"matches": len(matches)},
+                hint=(
+                    "Identical copies exist. Use duplicates=remove_all to remove every copy "
+                    "or duplicates=keep_one to keep a single one."
+                ),
+            )
+        plan: dict[str, Any] = {"line_index": matches[0]["line_index"], "record": matches[0]}
+        if duplicates != "error":
+            keep = 1 if duplicates == "keep_one" else 0
+            plan.update(
+                {
+                    "duplicates": duplicates,
+                    "copies": len(matches),
+                    "keep": keep,
+                    "remove_count": max(len(matches) - keep, 0),
+                    "line_indexes": [match["line_index"] for match in matches],
+                }
+            )
+        return {
+            "zone": zone,
+            "serial": self._serial(current),
+            "records": self._records(current),
+            "plan": plan,
+        }
+
+    def _identical_records(
+        self, zone: str, current: Any, name: str, record_type: str, wanted: tuple[str, ...]
+    ) -> list[dict[str, Any]]:
+        return [
             record
             for record in self._records(current)
             if self._absolute(zone, record["name"]) == name
             and record["record_type"].upper() == record_type
             and self._normalize_data(record_type, record["data"]) == wanted
         ]
-        if len(matches) != 1 or matches[0].get("line_index") is None:
-            raise CPanelError(
-                "the DNS record is not uniquely removable",
-                code="DNS_RECORD_NOT_UNIQUE",
-                category="validation",
-            )
-        return {
-            "zone": zone,
-            "serial": self._serial(current),
-            "records": self._records(current),
-            "plan": {"line_index": matches[0]["line_index"], "record": matches[0]},
-        }
 
     async def execute_remove(self, preparation: Preparation) -> dict[str, Any]:
+        before = preparation.before_state or {}
+        if before.get("plan", {}).get("duplicates"):
+            return await self._execute_remove_copies(preparation)
         account = preparation.account
         operation = self._mass_edit_capability()
-        before = preparation.before_state or {}
         current = before
         for attempt in range(2):
             removed = current["plan"]["record"]
@@ -435,6 +472,76 @@ class DNSWorkflows:
                 "warnings": [] if verified else ["DNS record removal was not verified"],
             }
         raise self._unknown_write_error(2)
+
+    async def _execute_remove_copies(self, preparation: Preparation) -> dict[str, Any]:
+        """Remove identical copies one at a time, reading the zone again before each removal.
+
+        The write transport sends one value per parameter, and every removal shifts the line
+        indexes and bumps the serial, so each step uses a fresh read and the proven single
+        ``remove``. The highest line goes first, so keep_one keeps the earliest copy. The plan
+        caps how many copies may go: copies that appear after the preparation are never touched.
+        """
+        account = preparation.account
+        before = preparation.before_state or {}
+        plan = before["plan"]
+        zone = str(before["zone"])
+        keep = int(plan["keep"])
+        budget = int(plan["remove_count"])
+        record = plan["record"]
+        name = self._absolute(zone, str(record["name"]))
+        record_type = str(record["record_type"]).upper()
+        wanted = self._normalize_data(record_type, record["data"])
+        operation = self._mass_edit_capability()
+        warnings: list[str] = []
+        removed = 0
+
+        state = await self._read_zone(account, zone)
+        for step in range(budget + 2):
+            matches = self._identical_records(zone, state, name, record_type, wanted)
+            if len(matches) <= keep or removed >= budget:
+                break
+            victim = matches[-1]
+            payload = {"zone": zone, "serial": self._serial(state), "remove": victim["line_index"]}
+            try:
+                await self.harness.cpanel.call(operation, account, payload, retry_safe=False)
+            except CPanelError as exc:
+                if exc.code != "UPSTREAM_NETWORK_ERROR":
+                    raise
+                state = await self._read_after_ambiguous_write(account, zone)
+                if len(self._identical_records(zone, state, name, record_type, wanted)) < len(
+                    matches
+                ):
+                    removed += 1
+                    warnings.append(
+                        "DNS removal response was lost; state was reconciled from cPanel"
+                    )
+                continue
+            try:
+                state = await self._read_zone(account, zone)
+            except CPanelError as exc:
+                if exc.code != "UPSTREAM_NETWORK_ERROR":
+                    raise
+                raise self._unknown_write_error(step + 1) from exc
+            if len(self._identical_records(zone, state, name, record_type, wanted)) >= len(matches):
+                warnings.append("cPanel accepted a removal that did not change the zone")
+                break
+            removed += 1
+
+        remaining = len(self._identical_records(zone, state, name, record_type, wanted))
+        verified = remaining == keep
+        if not verified:
+            warnings.append(f"expected {keep} identical copies after removal, found {remaining}")
+        return {
+            "data": {
+                "changed": removed > 0,
+                "duplicates": plan["duplicates"],
+                "removed": removed,
+                "remaining": remaining,
+            },
+            "after_state": state,
+            "verified": verified,
+            "warnings": warnings,
+        }
 
     async def _execute_record(self, preparation: Preparation, record_type: str) -> dict[str, Any]:
         account = preparation.account
