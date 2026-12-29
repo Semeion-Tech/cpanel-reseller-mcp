@@ -14,8 +14,8 @@ O workflow [`.github/workflows/ci-cd.yml`](../.github/workflows/ci-cd.yml) possu
    `main` é apenas uma conveniência. A imagem usa o mesmo `uv.lock` congelado auditado no gate
    anterior, a imagem-base Python está fixada por digest e o artefato inclui SBOM, proveniência e
    uma atestação assinada pelo GitHub.
-4. `Deploy production`: ambiente GitHub `production`, runner dedicado na VPS, backup online do
-   SQLite, lock de concorrência, pull da imagem, health check interno e externo e rollback.
+4. `Deploy production`: registra a aprovação do ambiente GitHub `production`. O servidor busca a versão
+   aprovada e faz backup online do SQLite, pull da imagem, health check e rollback.
 
 Pull requests, pushes em `main`, execução manual e a varredura semanal de segunda-feira acionam
 CI. Somente `push` em `main` pode publicar imagem e implantar produção. Execuções concorrentes de
@@ -32,8 +32,8 @@ Crie o environment `production` em **Settings → Environments**:
 - não armazene tokens cPanel, `.env` ou o banco no GitHub.
 
 No plano GitHub Free, o repositório público permite required reviewers, wait timer e restrição do
-environment à branch protegida. O deploy não precisa de secrets permanentes: usa somente o
-`GITHUB_TOKEN` efêmero para ler a imagem do GHCR.
+environment à branch protegida. O repositório não guarda secrets de
+deploy. A credencial que lê a imagem fica só no servidor.
 
 Configure proteção de `main` exigindo pull request e os checks:
 
@@ -41,28 +41,18 @@ Configure proteção de `main` exigindo pull request e os checks:
 - `Container build`.
 
 Em **Settings → Actions → General**, mantenha o `GITHUB_TOKEN` com permissões mínimas. O workflow
-eleva `packages: write` somente no job que publica no GHCR e usa `packages: read` no deploy. Esse
-token temporário também autentica a VPS no GHCR e é removido ao final.
+eleva `packages: write` somente no job que publica no GHCR. O job de deploy não recebe permissão.
 
-## Runner dedicado
+## Como a versão chega à VPS
 
-O SSH real da VPS está disponível apenas pelo Tailscale; a porta pública `2222` responde pelo nginx
-e não pode ser usada por runners hospedados no GitHub. Por isso, somente o job de produção usa um
-self-hosted runner dedicado, rotulado `cpanel-reseller-production`.
+A VPS não tem runner deste repositório, e nenhum job roda nela. O job `Deploy production` usa uma
+máquina do GitHub e só registra a aprovação do ambiente `production`.
 
-O serviço roda com a conta `runner-cpanel`, sem acesso ao Docker. O sudo dela libera um único comando,
-`semeion-deploy cpanel-reseller-mcp <commit>`, que confere se o commit está na `main` e se a imagem foi
-construída por este workflow antes de trocar a versão.
+A cada 2 minutos, o servidor consulta a última execução concluída na `main`. Antes de trocar a versão,
+confere quem aprovou, se o commit está na `main` e se a imagem foi construída por este workflow. O
+resultado do deploy chega por WhatsApp e não aparece no GitHub.
 
-O runner recebe apenas jobs que exigem simultaneamente os labels:
-
-- `self-hosted`;
-- `Linux`;
-- `X64`;
-- `cpanel-reseller-production`.
-
-Jobs de pull request, testes, scanners e builds continuam exclusivamente em runners hospedados no
-GitHub. Código de PR não é executado no host de produção.
+Para repetir um deploy que falhou, refaça o job `Deploy production` e aprove de novo.
 
 ## Produção e dados persistentes
 
@@ -107,7 +97,7 @@ além do esperado.
 
 Antes do primeiro merge em `main`:
 
-1. confirme que o runner `semeion-cpanel-reseller` está online;
+1. confirme que a busca automática está ativa no servidor;
 2. confirme que Actions pode publicar packages no GHCR;
 3. proteja `main` com os checks obrigatórios quando o plano do GitHub permitir;
 4. execute o primeiro workflow manualmente para validar CI, sem deploy;
