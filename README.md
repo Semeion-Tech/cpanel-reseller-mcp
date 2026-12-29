@@ -88,11 +88,11 @@ O fluxo normal usa GitHub Actions:
 1. Pull requests executam formatação, lint, tipagem, testes, auditoria de dependências, Trivy e
    build do container.
 2. Push aprovado em `main` publica uma imagem imutável AMD64/ARM64 no GHCR.
-3. O job `production` usa um runner dedicado na VPS, valida o container e `/healthz` e faz rollback
-   automático em caso de falha.
+3. A aprovação do ambiente `production` libera a versão. A VPS busca a imagem, valida o container e
+   `/healthz` e faz rollback automático em caso de falha.
 
 O `.env`, o banco SQLite e os tokens upstream nunca transitam pelo Actions. Consulte o
-[guia de CI/CD](docs/ci-cd.md) para configurar o runner dedicado, a proteção de branch e o ambiente
+[guia de CI/CD](docs/ci-cd.md) para configurar a proteção de branch e o ambiente
 de produção.
 
 Para bootstrap local ou recuperação manual, ainda é possível executar `docker compose up -d

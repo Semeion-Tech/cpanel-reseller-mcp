@@ -176,50 +176,30 @@ jobs:
           subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: true
 
+  # A VPS não tem runner. Este job só registra a aprovação do ambiente. O servidor
+  # consulta a execução, confere quem aprovou e a atestação da imagem, e faz o
+  # deploy. Fonte: Semeion-Tech/semeion-sdia, infra/deploy.
   deploy-production:
     name: Deploy production
     needs:
       - publish
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on:
-      - self-hosted
-      - Linux
-      - X64
-      - cpanel-reseller-production
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     environment:
       name: production
       url: https://mcp-reseller.semeiontech.com/healthz
     concurrency:
       group: cpanel-reseller-mcp-production
       cancel-in-progress: false
-    permissions:
-      attestations: read
-      contents: read
-      packages: read
-    env:
-      DEPLOY_PATH: /opt/cpanel-reseller-mcp
-      # Loopback, e não o domínio público: a checagem precisa medir a instância
-      # que acabou de receber o deploy. Quem a executa é o semeion-deploy.
-      HEALTHCHECK_URL: http://127.0.0.1:8787/healthz
+    permissions: {}
     steps:
-      # O runner não acessa o Docker. O servidor confere o commit, busca as
-      # imagens, troca a versão e volta sozinho em caso de falha.
-      # Comando e Compose de produção: Semeion-Tech/semeion-sdia, infra/deploy.
-      - name: Deploy pelo comando restrito do servidor
-        env:
-          DEPLOY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          printf '%s\n' "$DEPLOY_TOKEN" |
-            sudo -n /usr/local/sbin/semeion-deploy cpanel-reseller-mcp "$GITHUB_SHA"
-
-      - name: Publish deployment summary
+      - name: Registrar a aprovação
         run: |
           {
-            echo "### Production deployment"
+            echo "### Versão aprovada para produção"
             echo
             echo "- Image: \`$IMAGE_NAME:sha-$GITHUB_SHA\`"
-            echo "- Runner: \`${{ runner.name }}\`"
-            echo "- Target: \`$DEPLOY_PATH\`"
-            echo "- Health: $HEALTHCHECK_URL"
+            echo "- O servidor busca a versão em cerca de 2 minutos e avisa o resultado por WhatsApp."
+            echo "- Este job não confirma que o deploy terminou."
           } >> "$GITHUB_STEP_SUMMARY"
