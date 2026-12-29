@@ -5,7 +5,7 @@ catálogo local estruturado; RAG está deliberadamente reservado para a fase 2.
 
 ## Arquitetura e garantias
 
-O serviço roda na VPS Semeion como plano de controle HTTPS. Ele autentica cada pessoa/cliente com
+O serviço roda no servidor de produção da Semeion como plano de controle HTTPS. Ele autentica cada pessoa/cliente com
 token próprio, aplica RBAC e escopo por conta cPanel, chama WHM API 1 ou UAPI com credenciais de
 menor privilégio e grava auditoria encadeada. Escritas passam obrigatoriamente por
 `action_prepare` e `action_execute`; ações destrutivas exigem confirmação textual exata e podem
@@ -95,9 +95,9 @@ O `.env`, o banco SQLite e os tokens upstream nunca transitam pelo Actions. Cons
 [guia de CI/CD](docs/ci-cd.md) para configurar a proteção de branch e o ambiente
 de produção.
 
-Para bootstrap local ou recuperação manual, ainda é possível executar `docker compose up -d
---build` diretamente na VPS. Publique somente o proxy TLS; a porta 8787 permanece vinculada a
-`127.0.0.1`.
+O `compose.yaml` deste repositório serve para desenvolvimento local (`docker compose up -d
+--build`). O Compose de produção e a volta manual de emergência ficam no repositório de
+infraestrutura. Publique somente o proxy TLS; a porta 8787 permanece vinculada a `127.0.0.1`.
 
 Não versionar `.env`, tokens, access hash, dumps de auditoria ou o banco SQLite.
 

@@ -81,12 +81,15 @@ explícita do incidente.
 
 ## Crons operacionais
 
-A seguinte tarefa deve ser executada periodicamente (recomendado: a cada 5 minutos) via crontab no
-host de produção:
+A seguinte tarefa roda a cada 5 minutos no crontab do root do servidor de produção. A fonte desse
+crontab fica no repositório de infraestrutura:
 
 ```cron
-*/5 * * * * cd /home/semeion-tech/cpanel-reseller-mcp && docker compose exec -T reseller-mcp reseller-mcp-admin reap-mysql-grants >> /var/log/reseller-mcp/reap.log 2>&1
+*/5 * * * * cd /opt/cpanel-reseller-mcp && docker compose exec -T reseller-mcp reseller-mcp-admin reap-mysql-grants >> /opt/cpanel-reseller-mcp/.deploy/reap.log 2>&1
 ```
+
+O cron usa o Compose antigo de `/opt/cpanel-reseller-mcp`, que continua no servidor para operações
+manuais. Se ele sair de lá, o cron precisa mudar junto.
 
 Essa tarefa revoga usuários MySQL efêmeros e entradas de host cuja TTL expirou, limpando grants
 órfãos que não foram imediatamente revogados durante o encerramento de sessão (rede instável ou

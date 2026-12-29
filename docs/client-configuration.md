@@ -73,15 +73,24 @@ O `upload.sh` é igual ao `run.sh`, trocando a última linha por
 
 ## Emissão e revogação
 
-Na VPS Semeion:
+No servidor de produção (SSH só pelo Tailscale), rode o `reseller-mcp-admin` com `docker exec`
+direto no container. O `docker compose` não serve para isso: o Compose de produção fica no
+repositório de infraestrutura, e o `.env` só pode ser lido pela conta de serviço. Sem acesso direto
+ao Docker, use `sudo`.
 
 ```bash
-cd /home/semeion-tech/cpanel-reseller-mcp
-docker compose exec reseller-mcp reseller-mcp-admin users create USUARIO \
+sudo docker exec cpanel-reseller-mcp-reseller-mcp-1 reseller-mcp-admin users create USUARIO \
   --role operator --scope acctalpha
-docker compose exec reseller-mcp reseller-mcp-admin tokens issue USUARIO CLIENTE
-docker compose exec reseller-mcp reseller-mcp-admin tokens revoke KEY_ID
+sudo docker exec cpanel-reseller-mcp-reseller-mcp-1 reseller-mcp-admin tokens issue USUARIO CLIENTE
+sudo docker exec cpanel-reseller-mcp-reseller-mcp-1 reseller-mcp-admin tokens list
+sudo docker exec cpanel-reseller-mcp-reseller-mcp-1 reseller-mcp-admin tokens revoke KEY_ID
 ```
+
+Tokens expiram em 90 dias por padrão (`--expires-days`, até 365). Um token expirado gera
+`401 invalid_token`. No cliente via `mcp-remote`, o sintoma engana: o bridge tenta registrar OAuth,
+recebe 404 e encerra, e o Claude Code mostra só `CONNECTION_CLOSED`. Confira `expires_at` com
+`tokens list`, emita um token novo e troque o valor no secret store do cliente (na estação
+administrativa, o item do Keychain usado pelo wrapper).
 
 Use `viewer` para consultas, `operator` para operações reversíveis e `admin` para o catálogo
 avançado e ações destrutivas. Escopos aceitam uma ou mais contas cPanel; `*` é acesso global ao
