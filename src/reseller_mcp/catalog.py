@@ -728,7 +728,11 @@ def curated_capabilities() -> list[Capability]:
                 "Remove exatamente um registro DNS identificado por zona, nome, tipo e valor; "
                 "usa serial e índice capturados na leitura anterior e valida a remoção. Para "
                 "MX, SRV e CAA o valor é a lista de campos separados por espaço, como "
-                "'10 mail.example.com'."
+                "'10 mail.example.com'. Cópias idênticas do mesmo registro dão "
+                "DNS_RECORD_NOT_UNIQUE, a menos que duplicates seja remove_all (remove todas) "
+                "ou keep_one (mantém a primeira e remove as outras). As cópias saem uma por "
+                "vez, com nova leitura da zona antes de cada remoção, e nunca além das contadas "
+                "no prepare."
             ),
             "schema": _schema(
                 {
@@ -739,6 +743,11 @@ def curated_capabilities() -> list[Capability]:
                         "enum": ["A", "AAAA", "CNAME", "TXT", "CAA", "MX", "SRV"],
                     },
                     "value": string,
+                    "duplicates": {
+                        "type": "string",
+                        "enum": ["error", "remove_all", "keep_one"],
+                        "default": "error",
+                    },
                 },
                 ["zone", "name", "record_type", "value"],
             ),
