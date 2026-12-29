@@ -38,6 +38,7 @@ from .observability import OperationMetrics
 from .policy import PolicyEngine, PolicyError
 from .redirect_workflows import RedirectWorkflows
 from .subdomain_workflows import SubdomainWorkflows
+from .trash_workflows import TrashWorkflows
 
 
 class HarnessError(RuntimeError):
@@ -80,6 +81,7 @@ class Harness:
         self.dns = DNSWorkflows(self)
         self.redirects = RedirectWorkflows(self)
         self.subdomains = SubdomainWorkflows(self)
+        self.trash = TrashWorkflows(self)
         self.git = GitWorkflows(self)
         self.image_staging = ImageStaging(db, settings.db_path.parent / "staging")
         self.images = ImageWorkflows(self)
@@ -108,6 +110,8 @@ class Harness:
         self._workflow_execute_hooks["workflow.redirect_remove"] = self.redirects.execute_remove
         self._workflow_prepare_hooks["workflow.subdomain_remove"] = self.subdomains.prepare_remove
         self._workflow_execute_hooks["workflow.subdomain_remove"] = self.subdomains.execute_remove
+        self._workflow_prepare_hooks["workflow.trash_empty"] = self.trash.prepare_empty
+        self._workflow_execute_hooks["workflow.trash_empty"] = self.trash.execute_empty
         self._workflow_prepare_hooks["workflow.git_clone"] = self.git.prepare_clone
         self._workflow_execute_hooks["workflow.git_clone"] = self.git.execute_clone
         self._workflow_prepare_hooks["workflow.images_publish"] = self.images.prepare_publish
