@@ -167,6 +167,7 @@ ALIASES = {
     "workflow.redirect_remove": "redirecionamento redirect domínio remover excluir apagar",
     "uapi.SubDomain.addsubdomain": "subdomínio criar adicionar subdomain document root",
     "workflow.subdomain_remove": "subdomínio remover excluir apagar subdomain delete",
+    "workflow.trash_empty": "lixeira esvaziar limpar apagar definitivo trash empty purge",
     "uapi.Mime.list_redirects": "redirecionamento redirect htaccess 301 302 domínio url listar",
     "uapi.DomainInfo.domains_data": "domínios document root docroot subdomínios addon hospedagem",
     "uapi.Email.list_forwarders": "email encaminhadores redirecionamentos",
@@ -822,6 +823,23 @@ def curated_capabilities() -> list[Capability]:
             ),
             "schema": _schema({"domain": string}, ["domain"]),
             "examples": [{"domain": "app.example.com"}],
+        },
+        {
+            "id": "workflow.trash_empty",
+            "title": "Esvaziar a lixeira da conta",
+            "description": (
+                "Apaga de vez tudo o que está na lixeira da conta (~/.trash), sem volta. O "
+                "prepare lista os itens, inclusive os ocultos, com tamanho e data, e a execução "
+                "recusa com TRASH_CHANGED se a lixeira mudou desde então: um item enviado depois "
+                "da aprovação nunca é apagado por ela. Lixeira vazia vira noop. Confirma pela "
+                "listagem e relata o que sobrar se o cPanel não conseguir apagar algum item. "
+                "Exige a frase de confirmação."
+            ),
+            "schema": _schema(),
+            "examples": [{}],
+            "risk": Risk.DESTRUCTIVE,
+            "role": Role.ADMIN,
+            "profile": "operator",
         },
         {
             "id": "workflow.images_publish",
