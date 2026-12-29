@@ -14,8 +14,8 @@ O workflow [`.github/workflows/ci-cd.yml`](../.github/workflows/ci-cd.yml) possu
    `main` é apenas uma conveniência. A imagem usa o mesmo `uv.lock` congelado auditado no gate
    anterior, a imagem-base Python está fixada por digest e o artefato inclui SBOM, proveniência e
    uma atestação assinada pelo GitHub.
-4. `Deploy production`: ambiente GitHub `production`, runner dedicado na VPS, backup online do
-   SQLite, lock de concorrência, pull da imagem, health check interno e externo e rollback.
+4. `Deploy production`: registra a aprovação do ambiente GitHub `production`. O servidor busca a versão
+   aprovada e faz backup online do SQLite, pull da imagem, health check e rollback.
 
 Pull requests, pushes em `main`, execução manual e a varredura semanal de segunda-feira acionam
 CI. Somente `push` em `main` pode publicar imagem e implantar produção. Execuções concorrentes de
@@ -32,8 +32,8 @@ Crie o environment `production` em **Settings → Environments**:
 - não armazene tokens cPanel, `.env` ou o banco no GitHub.
 
 No plano GitHub Free, o repositório público permite required reviewers, wait timer e restrição do
-environment à branch protegida. O deploy não precisa de secrets permanentes: usa somente o
-`GITHUB_TOKEN` efêmero para ler a imagem do GHCR.
+environment à branch protegida. O repositório não guarda secrets de
+deploy. A credencial que lê a imagem fica só no servidor.
 
 Configure proteção de `main` exigindo pull request e os checks:
 
@@ -41,57 +41,39 @@ Configure proteção de `main` exigindo pull request e os checks:
 - `Container build`.
 
 Em **Settings → Actions → General**, mantenha o `GITHUB_TOKEN` com permissões mínimas. O workflow
-eleva `packages: write` somente no job que publica no GHCR e usa `packages: read` no deploy. Esse
-token temporário também autentica a VPS no GHCR e é removido ao final.
+eleva `packages: write` somente no job que publica no GHCR. O job de deploy não recebe permissão.
 
-## Runner dedicado
+## Como a versão chega à VPS
 
-O SSH real da VPS está disponível apenas pelo Tailscale; a porta pública `2222` responde pelo nginx
-e não pode ser usada por runners hospedados no GitHub. Por isso, somente o job de produção usa um
-self-hosted runner dedicado, rotulado `cpanel-reseller-production`.
+A VPS não tem runner deste repositório, e nenhum job roda nela. O job `Deploy production` usa uma
+máquina do GitHub e só registra a aprovação do ambiente `production`.
 
-O serviço roda como `semeion-tech`, dono do diretório
-`/home/semeion-tech/cpanel-reseller-mcp` e membro do grupo `docker`. O pipeline não usa `sudo`.
-Outros usuários administrativos não recebem jobs deste repositório.
+A cada 2 minutos, o servidor consulta a última execução concluída na `main`. Antes de trocar a versão,
+confere quem aprovou, se o commit está na `main` e se a imagem foi construída por este workflow. O
+resultado do deploy chega por WhatsApp e não aparece no GitHub.
 
-O runner recebe apenas jobs que exigem simultaneamente os labels:
-
-- `self-hosted`;
-- `Linux`;
-- `ARM64`;
-- `cpanel-reseller-production`.
-
-Jobs de pull request, testes, scanners e builds continuam exclusivamente em runners hospedados no
-GitHub. Código de PR não é executado no host de produção.
+Para repetir um deploy que falhou, refaça o job `Deploy production` e aprove de novo.
 
 ## Produção e dados persistentes
 
-O checkout efêmero do runner fornece `compose.yaml` e `deploy/remote_deploy.sh`; o script altera
-somente o Compose do diretório de produção. Permanecem intocados:
+O Compose de produção e o comando de deploy ficam no repositório de infraestrutura da Semeion. Mudar o
+`compose.yaml` deste repositório não altera a produção. Permanecem intocados:
 
 - `.env` com modo `600`;
 - volume `reseller_mcp_data` e sua auditoria SQLite;
 - catálogo montado em `data/`;
 - tokens em `secrets/`.
 
-Antes de trocar o container, o script cria um backup SQLite consistente em
-`/app/data/pre-deploy.db`, salva o Compose anterior e marca a imagem corrente como `:rollback`.
+Antes de trocar o container, o comando cria um backup SQLite consistente em `/app/data/pre-deploy.db` e
+guarda a versão anterior.
 
 ## Rollback
 
-Falha de pull, inicialização, health check Docker ou `https://mcp-reseller.semeiontech.com/healthz`
-restaura automaticamente o Compose e a imagem anteriores.
+Falha de inicialização ou de health check restaura automaticamente a imagem anterior. Os logs da
+aplicação ficam só no servidor, porque o log deste workflow é público.
 
-Para rollback manual:
-
-```bash
-ssh semeion
-cd /home/semeion-tech/cpanel-reseller-mcp
-export RESELLER_MCP_IMAGE="$(cat .deploy/previous-image)"
-docker compose up -d --no-build --force-recreate reseller-mcp
-docker compose ps
-curl -fsS https://mcp-reseller.semeiontech.com/healthz
-```
+O comando recusa commits anteriores ao que está em produção. Para voltar uma versão, faça `git revert`
+na `main`. A volta manual de emergência é feita pelo root, conforme o repositório de infraestrutura.
 
 O backup SQLite não é restaurado automaticamente: as migrações do serviço são aditivas e restaurar
 o banco poderia apagar auditoria produzida depois do deploy. Use `pre-deploy.db` apenas após análise
@@ -115,7 +97,7 @@ além do esperado.
 
 Antes do primeiro merge em `main`:
 
-1. confirme que o runner `semeion-cpanel-reseller` está online;
+1. confirme que a busca automática está ativa no servidor;
 2. confirme que Actions pode publicar packages no GHCR;
 3. proteja `main` com os checks obrigatórios quando o plano do GitHub permitir;
 4. execute o primeiro workflow manualmente para validar CI, sem deploy;
